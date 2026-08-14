@@ -278,6 +278,13 @@ def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
         logger.warning("Источник '%s': 0 новых файлов", source)
 
     _purge_old_data(app)
+    
+    # [ПРЕДИКТОР АНОМАЛИЙ БСЧ] Расчет рисков деградации и отправка алертов
+    try:
+        _calculate_risk_scores(app)
+    except Exception as exc:
+        logger.exception("Ошибка расчета предиктивных рисков БСЧ: %s", exc)
+
     stats["finished_at"] = _utcnow().isoformat()
     logger.info(
         "ETL завершён [%s]: файлов=%d, raw=%d, new=%d, ошибок=%d",
@@ -285,6 +292,98 @@ def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
         stats["records_new"], len(stats["errors"]),
     )
     return stats
+
+
+def _calculate_risk_scores(app) -> int:
+    """Вычисляет предиктивные метрики ADEV, MAD, P(Failure) и сохраняет их в SatelliteRiskScore."""
+    import pandas as pd
+    import numpy as np
+    from .models import db, SatClock, SatelliteMeta, SatelliteRiskScore
+    from .features import compute_rolling_mad, compute_rolling_adev, predict_failure_probability, compute_composite_risk
+    from .notifications import send_telegram_alert
+
+    logger.info("Запуск расчета предиктивной матрицы рисков БСЧ...")
+
+    with app.app_context():
+        # Берем последние данные за 3 дня
+        cutoff = _utcnow() - timedelta(days=3)
+        records = SatClock.query.filter(SatClock.epoch >= cutoff).order_by(SatClock.epoch.asc()).all()
+        if not records:
+            return 0
+
+        df = pd.DataFrame([
+            {"sat_id": r.sat_id, "epoch": r.epoch, "clock_bias": r.clock_bias}
+            for r in records
+        ])
+
+        now_epoch = _utcnow()
+        new_risk_entries = 0
+
+        for sat_id, group in df.groupby("sat_id"):
+            group = group.sort_values("epoch").drop_duplicates(subset=["epoch"])
+            if len(group) < 10:
+                continue
+
+            series_b = pd.Series(group["clock_bias"].values, index=group["epoch"])
+            
+            # Вычисляем скользящий MAD и ADEV
+            mad_ser = compute_rolling_mad(series_b, window=min(len(series_b) - 1, 288))
+            adev_ser = compute_rolling_adev(series_b, window=min(len(series_b) - 1, 288))
+
+            last_mad = float(mad_ser.iloc[-1]) if not mad_ser.empty else 1.0
+            last_adev = float(adev_ser.iloc[-1]) if not adev_ser.empty else 2.0e-13
+
+            # Метаданные спутника
+            meta = db.session.get(SatelliteMeta, sat_id)
+            sat_type = meta.sat_type if meta and meta.sat_type else ("ГЛО-К" if sat_id.startswith("R") else "GPS")
+            sat_num = meta.sat_num if meta and meta.sat_num else "Н/Д"
+            
+            # Расчет возраста
+            launch_d = meta.launch_date if meta and meta.launch_date else datetime(2015, 1, 1).date()
+            age_days = (now_epoch.date() - launch_d).days
+
+            # Вычисление вероятностей и риска
+            prob = predict_failure_probability(last_adev, last_mad, sat_type=sat_type)
+            risk_index, risk_level = compute_composite_risk(prob, age_days=age_days, mad_score=last_mad)
+
+            # Проверка существующей записи
+            existing = SatelliteRiskScore.query.filter_by(sat_id=sat_id).order_by(SatelliteRiskScore.epoch.desc()).first()
+            
+            should_alert = False
+            if risk_index >= 0.65:
+                if not existing or existing.risk_level != risk_level or not existing.alert_sent:
+                    should_alert = True
+
+            alert_sent = False
+            if should_alert:
+                alert_sent = send_telegram_alert(
+                    sat_id=sat_id,
+                    sat_num=sat_num,
+                    sat_type=sat_type,
+                    adev_1800=last_adev,
+                    risk_index=risk_index,
+                    risk_level=risk_level
+                )
+
+            # Запись в БД
+            risk_entry = SatelliteRiskScore(
+                sat_id=sat_id,
+                epoch=now_epoch,
+                adev_1800=last_adev,
+                mad_score=last_mad,
+                drift_rate=0.0,
+                anomaly_prob=prob,
+                risk_index=risk_index,
+                risk_level=risk_level,
+                alert_sent=alert_sent
+            )
+            db.session.add(risk_entry)
+            new_risk_entries += 1
+
+        db.session.commit()
+        logger.info(f"Рассчитаны риски для {new_risk_entries} спутников.")
+        return new_risk_entries
+
 
 
 def main():

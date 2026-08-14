@@ -10,8 +10,10 @@
 [3] parsers.py      — SP3 и RINEX CLK парсеры (зависит от [1])
 [4] detector.py     — MAD со скользящим окном (зависит от [1-3])
 [4] analytics.py    — метрики стабильности (зависит от [1-3])
+[4] features.py     — скользящие ADEV, MAD, ML-оценка сбоев (зависит от [1-3])
 [5] ftp_client.py   — FTP-транспорт GLONASS-IAC (зависит от [1-4])
 [5] nasa_client.py  — HTTPS-транспорт NASA CDDIS (зависит от [1-4])
+[5] notifications.py — Telegram-алерты и команды бота (зависит от [1-4])
 [6] etl.py          — оркестрация pipeline (зависит от [1-5])
 [7] app.py          — Flask REST API (зависит от [1-6])
 ```

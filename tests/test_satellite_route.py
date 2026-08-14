@@ -9,10 +9,13 @@ from gnss_clock.app import create_app
 
 @pytest.fixture
 def client():
-    app = create_app()
-    app.config["TESTING"] = True
+    app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:"})
+    with app.app_context():
+        from gnss_clock.models import db
+        db.create_all()
     with app.test_client() as c:
         yield c
+
 
 
 def test_satellite_page_returns_200(client):

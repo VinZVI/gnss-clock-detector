@@ -6,17 +6,19 @@
 import ast, sys, pathlib
 
 LAYERS = {
-    "config":       1,
-    "models":       2,
-    "utils":        3,
-    "gps_time":     3,
-    "parsers":      3,
-    "detector":     4,
-    "analytics":    4,
-    "ftp_client":   5,
-    "nasa_client":  5,
-    "etl":          6,
-    "app":          7,
+    "config":        1,
+    "models":        2,
+    "utils":         3,
+    "gps_time":      3,
+    "parsers":       3,
+    "detector":      4,
+    "analytics":     4,
+    "features":      4,
+    "ftp_client":    5,
+    "nasa_client":   5,
+    "notifications": 5,
+    "etl":           6,
+    "app":           7,
 }
 
 errors = []

@@ -206,3 +206,45 @@ class EtlLog(db.Model):
             "status": self.status,
             "message": self.message,
         }
+
+
+class SatelliteRiskScore(db.Model):
+    """История предиктивной оценки рисков отказа БСЧ (ADEV, MAD, P(Failure))."""
+    __tablename__ = "satellite_risk_score"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sat_id = db.Column(db.String(10), nullable=False, index=True)
+    epoch = db.Column(db.DateTime, nullable=False, index=True)
+
+    # Физические метрики
+    adev_1800 = db.Column(db.Float)           # Allan Deviation (tau=1800s)
+    mad_score = db.Column(db.Float)           # Детрендированный MAD
+    drift_rate = db.Column(db.Float)          # Дрейф частоты (с/с)
+
+    # Оценки ML-модели и Риска
+    anomaly_prob = db.Column(db.Float)        # P(Failure) от Random Forest (0.0 .. 1.0)
+    risk_index = db.Column(db.Float)          # Агрегированный Risk Index (0.0 .. 1.0)
+    risk_level = db.Column(db.String(10))     # 'GREEN', 'YELLOW', 'ORANGE', 'RED'
+
+    # Флаги оповещения
+    alert_sent = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=_utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("sat_id", "epoch", name="uix_sat_risk_epoch"),
+    )
+
+    def as_dict(self):
+        return {
+            "sat_id": self.sat_id,
+            "epoch": self.epoch.isoformat() if self.epoch else None,
+            "adev_1800": self.adev_1800,
+            "mad_score": self.mad_score,
+            "drift_rate": self.drift_rate,
+            "anomaly_prob": self.anomaly_prob,
+            "risk_index": self.risk_index,
+            "risk_level": self.risk_level,
+            "alert_sent": self.alert_sent,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+

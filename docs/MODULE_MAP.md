@@ -9,8 +9,10 @@
 | `parsers.py` | 3 | Парсинг SP3 и RINEX CLK | str (текст файла) | list[dict] |
 | `detector.py` | 4 | MAD со скользящим окном | list[dict] | list[DetectionResult] |
 | `analytics.py` | 4 | Дрейф, шум, индекс здоровья | list[DetectionResult] | dict |
+| `features.py` | 4 | Скользящие ADEV, MAD, ML-оценка сбоев БСЧ | pd.Series | ADEV, P(Failure), Risk Index |
 | `ftp_client.py` | 5 | FTP GLONASS-IAC | days_back, already_loaded | Iterator[(fname, text, subdir)] |
 | `nasa_client.py` | 5 | HTTPS NASA CDDIS | days_back, already_loaded | Iterator[(fname, text)] |
+| `notifications.py` | 5 | Оповещения в Telegram и бот | status/alert parameters | bool / reply text |
 | `etl.py` | 6 | ETL pipeline + CLI | source, days_back | dict (stats) |
 | `app.py` | 7 | Flask factory + API routes | — | Flask app |
 

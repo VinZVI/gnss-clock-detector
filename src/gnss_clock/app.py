@@ -32,16 +32,25 @@ from .detector import detect_outliers
 from .analytics import calculate_satellite_analytics
 
 
-def create_app() -> Flask:
+def create_app(test_config: dict = None) -> Flask:
     static_dir = Path(__file__).parent / "static"
     app = Flask(__name__, static_folder=str(static_dir), static_url_path="/static")
 
+    db_uri = config.DATABASE_URI
+    engine_opts = config.SQLALCHEMY_ENGINE_OPTIONS
+    if test_config and "SQLALCHEMY_DATABASE_URI" in test_config:
+        db_uri = test_config["SQLALCHEMY_DATABASE_URI"]
+        if "sqlite" in db_uri:
+            engine_opts = {}
+
     app.config.update(
-        SQLALCHEMY_DATABASE_URI=config.DATABASE_URI,
+        SQLALCHEMY_DATABASE_URI=db_uri,
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SECRET_KEY=config.SECRET_KEY,
-        SQLALCHEMY_ENGINE_OPTIONS=config.SQLALCHEMY_ENGINE_OPTIONS,
+        SQLALCHEMY_ENGINE_OPTIONS=engine_opts,
     )
+    if test_config:
+        app.config.update(test_config)
 
     db.init_app(app)
     with app.app_context():
@@ -290,6 +299,83 @@ def _register_routes(app: Flask) -> None:
     @app.route("/admin/etl")
     def etl_admin_page():
         return send_from_directory(app.static_folder, "index.html")
+
+    # ---------------------------------------------------------------------------
+    # [ПРЕДИКТОР АНОМАЛИЙ БСЧ] Предиктивные маршруты и Telegram Webhook
+    # ---------------------------------------------------------------------------
+    @app.route("/api/risk-matrix")
+    def get_risk_matrix():
+        from .models import SatelliteRiskScore, SatelliteMeta
+        
+        # Получаем свежие риски по всем спутникам
+        subq = db.session.query(
+            SatelliteRiskScore.sat_id,
+            func.max(SatelliteRiskScore.epoch).label("max_epoch")
+        ).group_by(SatelliteRiskScore.sat_id).subquery()
+
+        latest_scores = db.session.query(SatelliteRiskScore).join(
+            subq,
+            (SatelliteRiskScore.sat_id == subq.c.sat_id) & (SatelliteRiskScore.epoch == subq.c.max_epoch)
+        ).all()
+
+        results = []
+        for score in latest_scores:
+            meta = db.session.get(SatelliteMeta, score.sat_id)
+            d = score.as_dict()
+            d["sat_type"] = meta.sat_type if meta and meta.sat_type else ("ГЛО-К" if score.sat_id.startswith("R") else "GPS")
+            d["sat_num"] = meta.sat_num if meta and meta.sat_num else "Н/Д"
+            results.append(d)
+
+        # Сортируем по убыванию Risk Index (самые критические сверху)
+        results.sort(key=lambda x: x.get("risk_index", 0.0), reverse=True)
+        return jsonify({"risk_matrix": results})
+
+    @app.route("/telegram/webhook", methods=["POST"])
+    def telegram_webhook():
+        from .notifications import handle_telegram_command
+        from .models import SatelliteRiskScore, SatelliteMeta
+        
+        data = request.get_json(silent=True) or {}
+        message = data.get("message", {})
+        chat_id = message.get("chat", {}).get("id")
+        text = message.get("text", "")
+
+        if not chat_id or not text:
+            return jsonify({"status": "ok"}), 200
+
+        # Получаем матрицу рисков для формирования ответа
+        subq = db.session.query(
+            SatelliteRiskScore.sat_id,
+            func.max(SatelliteRiskScore.epoch).label("max_epoch")
+        ).group_by(SatelliteRiskScore.sat_id).subquery()
+
+        latest_scores = db.session.query(SatelliteRiskScore).join(
+            subq,
+            (SatelliteRiskScore.sat_id == subq.c.sat_id) & (SatelliteRiskScore.epoch == subq.c.max_epoch)
+        ).all()
+
+        matrix = []
+        for s in latest_scores:
+            meta = db.session.get(SatelliteMeta, s.sat_id)
+            d = s.as_dict()
+            d["sat_type"] = meta.sat_type if meta and meta.sat_type else "ГЛОНАСС"
+            d["sat_num"] = meta.sat_num if meta and meta.sat_num else "Н/Д"
+            matrix.append(d)
+        matrix.sort(key=lambda x: x.get("risk_index", 0), reverse=True)
+
+        reply_text = handle_telegram_command(text, matrix)
+        
+        # Отправляем ответ пользователю в Telegram
+        token = config.TELEGRAM_BOT_TOKEN
+        if token:
+            import requests
+            requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": chat_id, "text": reply_text, "parse_mode": "HTML"}
+            )
+
+        return jsonify({"status": "ok"}), 200
+
 
     @app.errorhandler(404)
     def not_found(_): return jsonify({"error": "Not found"}), 404

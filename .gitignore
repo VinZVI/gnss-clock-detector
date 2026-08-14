@@ -15,3 +15,6 @@ build/
 # uv
 uv.lock
 .token_cache
+
+# CLI
+.antigravitycli/

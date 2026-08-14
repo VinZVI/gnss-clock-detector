@@ -24,35 +24,47 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 # ---------------------------------------------------------------------------
-# База данных
+# База данных (Supabase / PostgreSQL / SQLite)
 # ---------------------------------------------------------------------------
-DB_TYPE = os.environ.get("GNSS_DB_TYPE", "sqlite").lower()
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+DB_TYPE = os.environ.get("GNSS_DB_TYPE", "").lower()
 
-if DB_TYPE == "postgresql":
-    # PostgreSQL для production (Render.com, etc.)
-    DATABASE_URL = os.environ.get("DATABASE_URL", "")
-    if not DATABASE_URL:
-        # Fall back to SQLite if DATABASE_URL not set
-        import warnings
-        warnings.warn("GNSS_DB_TYPE=postgresql but DATABASE_URL not set. Using SQLite.")
-        DB_PATH = Path(os.environ.get("GNSS_DB_PATH", BASE_DIR / "db.sqlite3"))
-        DATABASE_URI = f"sqlite:///{DB_PATH}"
-        DB_TYPE = "sqlite"  # Override type
+if DB_TYPE == "sqlite":
+    db_path_str = os.environ.get("GNSS_DB_PATH", "src/instance/db.sqlite3")
+    if db_path_str == ":memory:":
+        DATABASE_URI = "sqlite:///:memory:"
     else:
-        DATABASE_URI = DATABASE_URL
+        DB_PATH = Path(db_path_str)
+        if not DB_PATH.is_absolute():
+            DB_PATH = (BASE_DIR / DB_PATH).resolve()
+        DATABASE_URI = f"sqlite:///{DB_PATH}"
+elif DATABASE_URL:
+    # Supabase и Heroku часто отдают URL с postgres:// вместо postgresql://
+    if DATABASE_URL.startswith("postgres://"):
+        DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    DATABASE_URI = DATABASE_URL
+    DB_TYPE = "postgresql"
 else:
-    # SQLite (по умолчанию)
+    DB_TYPE = "sqlite"
     db_path_str = os.environ.get("GNSS_DB_PATH", "src/instance/db.sqlite3")
     DB_PATH = Path(db_path_str)
     if not DB_PATH.is_absolute():
         DB_PATH = (BASE_DIR / DB_PATH).resolve()
     DATABASE_URI = f"sqlite:///{DB_PATH}"
 
+
 # Engine options для лучшей производительности
 SQLALCHEMY_ENGINE_OPTIONS = {
     'pool_pre_ping': True,
     'pool_recycle': 3600,
 }
+
+# ---------------------------------------------------------------------------
+# Telegram Bot & Alerts
+# ---------------------------------------------------------------------------
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID   = os.environ.get("TELEGRAM_CHAT_ID", "")
+ALERT_RISK_THRESHOLD = float(os.environ.get("ALERT_RISK_THRESHOLD", "0.65"))
 
 # ---------------------------------------------------------------------------
 # Источник данных
@@ -115,3 +127,4 @@ FLASK_DEBUG = os.environ.get("FLASK_DEBUG", "0") == "1"
 FLASK_HOST  = os.environ.get("FLASK_HOST",  "127.0.0.1")
 FLASK_PORT  = int(os.environ.get("FLASK_PORT", "5000"))
 SECRET_KEY  = os.environ.get("SECRET_KEY",  "change-me-in-production")
+
