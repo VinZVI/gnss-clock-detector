@@ -42,6 +42,9 @@ elif DATABASE_URL:
     # Supabase и Heroku часто отдают URL с postgres:// вместо postgresql://
     if DATABASE_URL.startswith("postgres://"):
         DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    # Автоматически добавляем sslmode=require для Supabase, если не задано
+    if ("supabase.com" in DATABASE_URL or "supabase.co" in DATABASE_URL) and "sslmode" not in DATABASE_URL:
+        DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
     DATABASE_URI = DATABASE_URL
     DB_TYPE = "postgresql"
 else:

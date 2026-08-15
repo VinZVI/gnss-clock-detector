@@ -39,34 +39,37 @@ def _get_app():
         
     db.init_app(app)
     with app.app_context():
-        db.create_all()
-        inspector = sa_inspect(db.engine)
-        if "sat_clock" in inspector.get_table_names():
-            cols = [c["name"] for c in inspector.get_columns("sat_clock")]
-            if "product_type" not in cols:
-                try:
-                    db.session.execute(db.text("ALTER TABLE sat_clock ADD COLUMN product_type VARCHAR(10)"))
-                    db.session.commit()
-                except Exception:
-                    db.session.rollback()
-        
-        if "etl_log" in inspector.get_table_names():
-            cols = [c["name"] for c in inspector.get_columns("etl_log")]
-            if "processed_sats" not in cols:
-                try:
-                    db.session.execute(db.text("ALTER TABLE etl_log ADD COLUMN processed_sats TEXT"))
-                    db.session.commit()
-                except Exception:
-                    db.session.rollback()
+        try:
+            db.create_all()
+            inspector = sa_inspect(db.engine)
+            if "sat_clock" in inspector.get_table_names():
+                cols = [c["name"] for c in inspector.get_columns("sat_clock")]
+                if "product_type" not in cols:
+                    try:
+                        db.session.execute(db.text("ALTER TABLE sat_clock ADD COLUMN product_type VARCHAR(10)"))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+            
+            if "etl_log" in inspector.get_table_names():
+                cols = [c["name"] for c in inspector.get_columns("etl_log")]
+                if "processed_sats" not in cols:
+                    try:
+                        db.session.execute(db.text("ALTER TABLE etl_log ADD COLUMN processed_sats TEXT"))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
 
-        if "satellite_meta" in inspector.get_table_names():
-            cols = [c["name"] for c in inspector.get_columns("satellite_meta")]
-            if "sat_num" not in cols:
-                try:
-                    db.session.execute(db.text("ALTER TABLE satellite_meta ADD COLUMN sat_num VARCHAR(10)"))
-                    db.session.commit()
-                except Exception:
-                    db.session.rollback()
+            if "satellite_meta" in inspector.get_table_names():
+                cols = [c["name"] for c in inspector.get_columns("satellite_meta")]
+                if "sat_num" not in cols:
+                    try:
+                        db.session.execute(db.text("ALTER TABLE satellite_meta ADD COLUMN sat_num VARCHAR(10)"))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+        except Exception as exc:
+            logger.debug("Schema migration check in etl skipped: %s", exc)
     return app
 
 
