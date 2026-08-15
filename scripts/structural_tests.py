@@ -5,6 +5,9 @@
 """
 import ast, sys, re, pathlib
 
+if sys.stdout.encoding != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8")
+
 ERRORS = []
 
 def check(condition, msg):

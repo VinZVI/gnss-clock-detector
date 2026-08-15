@@ -115,6 +115,30 @@ def _purge_old_data(app) -> None:
             logger.info("Purge: %d raw clock records (>%d days)", n1, config.ETL_RETAIN_DAYS)
 
 
+def _guess_system(sat_id: str) -> str:
+    if sat_id.startswith("G"):
+        return "GPS"
+    elif sat_id.startswith("R"):
+        return "GLONASS"
+    elif sat_id.startswith("E"):
+        return "Galileo"
+    elif sat_id.startswith("C"):
+        return "BeiDou"
+    elif sat_id.startswith("J"):
+        return "QZSS"
+    return "Other"
+
+
+def _ensure_satellite_meta(sat_id: str):
+    from .models import db, SatelliteMeta
+    meta = db.session.get(SatelliteMeta, sat_id)
+    if not meta:
+        meta = SatelliteMeta(sat_id=sat_id, system=_guess_system(sat_id))
+        db.session.add(meta)
+        db.session.flush()
+    return meta
+
+
 def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
     from .models import db, EtlLog, SatelliteMeta
     app = _get_app()
@@ -182,12 +206,11 @@ def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
                 log = EtlLog(ftp_file=file_key, records_raw=len(records))
                 db.session.add(log)
                 for r in records:
-                    # Обновляем метаданные (последнее известное состояние)
-                    meta = db.session.get(SatelliteMeta, r['sat_id'])
-                    if meta:
-                        meta.orbit_a = r['a']
-                        meta.orbit_e = r['e']
-                        meta.orbit_i = r['i']
+                    # Гарантируем наличие родительской записи в satellite_meta (для Foreign Key)
+                    meta = _ensure_satellite_meta(r['sat_id'])
+                    meta.orbit_a = r['a']
+                    meta.orbit_e = r['e']
+                    meta.orbit_i = r['i']
                     
                     # Сохраняем в историю
                     exists = SatelliteOrbitHistory.query.filter_by(
@@ -216,11 +239,7 @@ def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
                 new_hist = 0
                 for r in records:
                     # Гарантируем наличие родительской записи в satellite_meta (для Foreign Key)
-                    meta = db.session.get(SatelliteMeta, r['sat_id'])
-                    if not meta:
-                        sys_guess = "GPS" if r['sat_id'].startswith('G') else "GLONASS" if r['sat_id'].startswith('R') else "Other"
-                        db.session.add(SatelliteMeta(sat_id=r['sat_id'], system=sys_guess))
-                        db.session.flush()
+                    _ensure_satellite_meta(r['sat_id'])
 
                     exists = SatelliteStatusHistory.query.filter_by(
                         sat_id=r['sat_id'], start_epoch=r['start_epoch'], end_epoch=r['end_epoch']
@@ -252,9 +271,7 @@ def run_etl(days_back: int = config.ETL_DAYS_BACK, source: str = "ftp") -> dict:
         with app.app_context():
             # Также создаем заглушки метаданных для часовых данных, если спутник новый
             for s_id in unique_sats:
-                if not db.session.get(SatelliteMeta, s_id):
-                    sys_guess = "GPS" if s_id.startswith('G') else "GLONASS" if s_id.startswith('R') else "Other"
-                    db.session.add(SatelliteMeta(sat_id=s_id, system=sys_guess))
+                _ensure_satellite_meta(s_id)
             db.session.commit()
 
             log = EtlLog(ftp_file=file_key, records_raw=len(records), processed_sats=processed_sats_str)

@@ -5,6 +5,9 @@
 """
 import ast, sys, pathlib
 
+if sys.stdout.encoding != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8")
+
 LAYERS = {
     "config":        1,
     "models":        2,
