@@ -80,26 +80,47 @@ def _already_loaded_files(app) -> set[str]:
         return {r.ftp_file for r in rows}
 
 
-def _load_clocks(app, records: list[dict]) -> int:
+def _load_clocks(app, records: list[dict], batch_size: int = 2000) -> int:
     from .models import db, SatClock
     if not records:
         return 0
     with app.app_context():
-        try:
-            db.session.bulk_insert_mappings(SatClock, records)
-            db.session.commit()
-            return len(records)
-        except Exception:
-            db.session.rollback()
-            inserted = 0
-            for record in records:
-                try:
-                    db.session.add(SatClock(**record))
+        bind_dialect = db.engine.dialect.name
+        inserted_total = 0
+        for i in range(0, len(records), batch_size):
+            chunk = records[i:i + batch_size]
+            try:
+                if bind_dialect == "postgresql":
+                    from sqlalchemy.dialects.postgresql import insert as pg_insert
+                    stmt = pg_insert(SatClock).values(chunk).on_conflict_do_nothing(
+                        index_elements=["sat_id", "epoch", "product_type"]
+                    )
+                    res = db.session.execute(stmt)
                     db.session.commit()
-                    inserted += 1
-                except Exception:
-                    db.session.rollback()
-            return inserted
+                    inserted_total += res.rowcount if res.rowcount and res.rowcount >= 0 else len(chunk)
+                elif bind_dialect == "sqlite":
+                    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+                    stmt = sqlite_insert(SatClock).values(chunk).on_conflict_do_nothing(
+                        index_elements=["sat_id", "epoch", "product_type"]
+                    )
+                    res = db.session.execute(stmt)
+                    db.session.commit()
+                    inserted_total += res.rowcount if res.rowcount and res.rowcount >= 0 else len(chunk)
+                else:
+                    db.session.bulk_insert_mappings(SatClock, chunk)
+                    db.session.commit()
+                    inserted_total += len(chunk)
+            except Exception as exc:
+                db.session.rollback()
+                logger.warning("Batch insert fallback on chunk %d-%d: %s", i, i + len(chunk), exc)
+                for record in chunk:
+                    try:
+                        db.session.add(SatClock(**record))
+                        db.session.commit()
+                        inserted_total += 1
+                    except Exception:
+                        db.session.rollback()
+        return inserted_total
 
 
 def _purge_old_data(app) -> None:
