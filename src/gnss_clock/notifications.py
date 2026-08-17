@@ -30,6 +30,10 @@ def send_telegram_alert(
     if not token or not chat_id:
         return False
 
+    # Фильтрация: отправляем Telegram-алерты только по спутникам ГЛОНАСС (R01-R28)
+    if not sat_id.startswith("R"):
+        return False
+
     emoji_level = {
         "YELLOW": "🟡 ПОВЫШЕННЫЙ МОНИТОРИНГ",
         "ORANGE": "🟠 ПРЕДУПРЕЖДЕНИЕ О ДЕГРАДАЦИИ",

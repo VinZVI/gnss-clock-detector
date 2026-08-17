@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.git/
+.gitignore
+.token_cache
+.pytest_cache/
+_trash/
+.antigravitycli/
+.idea/
+.claude/
+.qoder/
+tests/

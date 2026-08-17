@@ -391,7 +391,7 @@ def _calculate_risk_scores(app) -> int:
             existing = SatelliteRiskScore.query.filter_by(sat_id=sat_id).order_by(SatelliteRiskScore.epoch.desc()).first()
             
             should_alert = False
-            if risk_index >= 0.65:
+            if risk_index >= 0.65 and sat_id.startswith("R"):
                 if not existing or existing.risk_level != risk_level or not existing.alert_sent:
                     should_alert = True
 

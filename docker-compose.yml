@@ -1,0 +1,26 @@
+version: '3.8'
+
+services:
+  # Веб-дашборд и REST API
+  web:
+    build: .
+    container_name: gnss_web
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "5000:5000"
+    command: ["gunicorn", "wsgi:application", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "120"]
+
+  # Фоновый ETL-воркер (забирает данные с FTP/NASA каждые 2 часа и обновляет риски)
+  worker:
+    build: .
+    container_name: gnss_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - ETL_INTERVAL_MINUTES=120
+      - GNSS_ETL_DAYS_BACK=3
+      - GNSS_DATA_SOURCE=auto
+    command: ["python", "scripts/worker_daemon.py"]
