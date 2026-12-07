@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GNSS Clock Anomaly Detector 2.0 — ГЛОНАСС</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+  <script src="config.js"></script>
+  <script src="supabase.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>🛰️ GNSS Clock Anomaly Detector 2.0</h1>
+        <div class="subtitle">Мониторинг стабильности бортовых СЧВ ГЛОНАСС · GLONASS-IAC FTP → Supabase → GitHub Pages</div>
+      </div>
+      <div id="sync-badge" class="badge muted">Загрузка...</div>
+    </header>
+
+    <div id="alert-box" class="banner hidden"></div>
+
+    <div class="grid-cards">
+      <div class="stat-card">
+        <div class="stat-label">КА ГЛОНАСС в БД</div>
+        <div class="stat-value" id="stat-sats">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Скрытые аномалии (последн. сутки)</div>
+        <div class="stat-value" id="stat-hidden">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">КА с HLT ≠ 0 (последн. сутки)</div>
+        <div class="stat-value" id="stat-unhealthy">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Последний срез признаков</div>
+        <div class="stat-value" id="stat-last-date" style="font-size:1.1rem">—</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="overview">Обзор группировки</button>
+      <button class="tab-btn" data-tab="etl">Журнал ETL</button>
+    </div>
+
+    <section id="tab-overview">
+      <div class="card">
+        <h2>Группировка ГЛОНАСС (клик по строке — графики ниже, ссылка — карточка КА)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>КА</th>
+                <th>№</th>
+                <th>Тип</th>
+                <th>Пл/Сл</th>
+                <th>HDEV(1800)</th>
+                <th>ADEV(1800)</th>
+                <th>Дрейф a₁ (нс/с)</th>
+                <th>RMS (нс)</th>
+                <th>MAD / Скрыт.</th>
+                <th>HLT (мин ≠0)</th>
+                <th>Карточка</th>
+              </tr>
+            </thead>
+            <tbody id="sat-tbody">
+              <tr><td colspan="11" class="muted">Загрузка данных из Supabase...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 id="chart-title">Временной ряд смещения часов (выберите КА в таблице выше)</h2>
+        <div class="controls">
+          <div class="control-group">
+            <label for="inp-sat">Спутник</label>
+            <select id="inp-sat"></select>
+          </div>
+          <div class="control-group">
+            <label for="inp-product">Продукт</label>
+            <select id="inp-product">
+              <option value="rapid">rapid</option>
+              <option value="final">final</option>
+              <option value="ultra">ultra</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="inp-from">От (UTC)</label>
+            <input type="date" id="inp-from" />
+          </div>
+          <div class="control-group">
+            <label for="inp-to">До (UTC)</label>
+            <input type="date" id="inp-to" />
+          </div>
+          <div class="control-group">
+            <label for="inp-threshold">MAD порог</label>
+            <input type="number" id="inp-threshold" step="0.5" min="1" value="3.0" style="width:85px" />
+          </div>
+          <div class="control-group">
+            <label for="inp-window">Окно MAD</label>
+            <input type="number" id="inp-window" step="2" min="5" value="15" style="width:85px" />
+          </div>
+          <button id="btn-load">Обновить график</button>
+          <button id="btn-reset-zoom" class="secondary">Сбросить зум</button>
+        </div>
+        <div class="subtitle" id="series-meta" style="margin-bottom:10px"></div>
+        <div class="chart-wrap tall">
+          <canvas id="clock-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 id="stability-title">Динамика стабильности СЧВ по дням (HDEV / ADEV, τ = 1800 с)</h2>
+        <div class="chart-wrap">
+          <canvas id="stability-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-etl" class="hidden">
+      <div class="card">
+        <h2>Последние 30 записей журнала ETL (GitHub Actions → Supabase)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Запуск (UTC)</th>
+                <th>Файл FTP</th>
+                <th>Статус</th>
+                <th>Raw</th>
+                <th>Новых</th>
+                <th>Спутники</th>
+              </tr>
+            </thead>
+            <tbody id="etl-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      metas: [],
+      latestFeatures: new Map(),
+      activeSat: null,
+      rawClockPoints: [],
+      clockChart: null,
+      stabilityChart: null,
+    };
+
+    function showAlert(msg, isError = false) {
+      const box = document.getElementById("alert-box");
+      box.textContent = msg;
+      box.classList.remove("hidden", "error");
+      if (isError) box.classList.add("error");
+    }
+
+    function hideAlert() {
+      document.getElementById("alert-box").classList.add("hidden");
+    }
+
+    async function loadOverview() {
+      if (!GNSS.isConfigured()) {
+        document.getElementById("sync-badge").textContent = "Не настроен config.js";
+        showAlert(
+          "Не заданы SUPABASE_URL и SUPABASE_ANON_KEY. Настройте GitHub Actions Variables/Secrets для Pages или запустите локально `uv run gnss-clock serve-web` с заполненным .env."
+        );
+        return;
+      }
+
+      try {
+        const [metas, recentFeats, etlLogs] = await Promise.all([
+          GNSS.sbSelect("satellite_meta", { select: "*", order: "sat_id.asc" }),
+          GNSS.sbSelect("satellite_daily_features", {
+            select: "*",
+            order: "date.desc",
+            limit: "300",
+          }),
+          GNSS.sbSelect("etl_log", { select: "*", order: "started_at.desc", limit: "30" }),
+        ]);
+
+        state.metas = metas;
+        state.latestFeatures.clear();
+        for (const f of recentFeats) {
+          if (!state.latestFeatures.has(f.sat_id)) {
+            state.latestFeatures.set(f.sat_id, f);
+          }
+        }
+
+        renderStats(metas, recentFeats, etlLogs);
+        renderSatelliteTable();
+        renderEtlTable(etlLogs);
+        populateSatSelect();
+
+        if (metas.length > 0) {
+          await selectSatellite(metas[0].sat_id);
+        }
+      } catch (err) {
+        document.getElementById("sync-badge").textContent = "Ошибка Supabase";
+        showAlert(err.message, true);
+      }
+    }
+
+    function renderStats(metas, feats, logs) {
+      document.getElementById("stat-sats").textContent = metas.length;
+      const latestDate = feats.length ? feats[0].date : "—";
+      document.getElementById("stat-last-date").textContent = latestDate;
+
+      const latestSlice = [...state.latestFeatures.values()].filter((f) => f.date === latestDate);
+      const hiddenSum = latestSlice.reduce((s, f) => s + (f.hidden_anomalies || 0), 0);
+      const unhealthyCnt = latestSlice.filter((f) => (f.hlt_unhealthy_minutes || 0) > 0).length;
+      document.getElementById("stat-hidden").textContent = hiddenSum;
+      document.getElementById("stat-unhealthy").textContent = unhealthyCnt;
+
+      const badge = document.getElementById("sync-badge");
+      if (logs.length) {
+        badge.textContent = `Последний ETL: ${GNSS.fmtIso(logs[0].started_at)} UTC`;
+        badge.className = `badge ${logs[0].status === "ok" ? "ok" : "danger"}`;
+      } else {
+        badge.textContent = "ETL ещё не запускался";
+      }
+    }
+
+    function renderSatelliteTable() {
+      const tbody = document.getElementById("sat-tbody");
+      if (!state.metas.length) {
+        tbody.innerHTML = '<tr><td colspan="11">В базе пока нет данных ГЛОНАСС. Запустите ETL sync.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = state.metas
+        .map((m) => {
+          const f = state.latestFeatures.get(m.sat_id);
+          const hdev = f ? GNSS.fmtSci(f.hdev_1800) : "—";
+          const adev = f ? GNSS.fmtSci(f.adev_1800) : "—";
+          const drift = f ? GNSS.fmtSci(f.drift_linear) : "—";
+          const rms = f ? GNSS.fmtNum(f.noise_rms, 3) : "—";
+          const anom = f ? `${f.mad_anomalies} / ${f.hidden_anomalies}` : "—";
+          const hltMin = f ? f.hlt_unhealthy_minutes : 0;
+          const hltCell =
+            hltMin > 0
+              ? `<span class="badge danger">${hltMin} мин</span>`
+              : '<span class="badge ok">0</span>';
+          const ps = m.plane && m.slot ? `${m.plane}/${m.slot}` : "—";
+          return `
+            <tr class="clickable" data-sat="${m.sat_id}">
+              <td class="mono"><strong>${m.sat_id}</strong></td>
+              <td class="mono">${m.sat_num || "—"}</td>
+              <td>${m.sat_type || "—"}</td>
+              <td class="mono">${ps}</td>
+              <td class="mono">${hdev}</td>
+              <td class="mono">${adev}</td>
+              <td class="mono">${drift}</td>
+              <td class="mono">${rms}</td>
+              <td class="mono">${anom}</td>
+              <td>${hltCell}</td>
+              <td><a href="satellite.html?sat=${encodeURIComponent(m.sat_id)}" onclick="event.stopPropagation()">Открыть →</a></td>
+            </tr>`;
+        })
+        .join("");
+
+      tbody.querySelectorAll("tr.clickable").forEach((tr) => {
+        tr.addEventListener("click", () => selectSatellite(tr.dataset.sat));
+      });
+    }
+
+    function populateSatSelect() {
+      const sel = document.getElementById("inp-sat");
+      sel.innerHTML = state.metas
+        .map((m) => `<option value="${m.sat_id}">${m.sat_id} (${m.sat_num || "?"} · ${m.sat_type || "ГЛОНАСС"})</option>`)
+        .join("");
+    }
+
+    function renderEtlTable(logs) {
+      const tbody = document.getElementById("etl-tbody");
+      tbody.innerHTML = logs
+        .map(
+          (r) => `
+          <tr>
+            <td class="mono">${GNSS.fmtIso(r.started_at)}</td>
+            <td class="mono">${r.ftp_file || "—"}</td>
+            <td><span class="badge ${r.status === "ok" ? "ok" : "danger"}">${r.status}</span></td>
+            <td class="mono">${r.records_raw}</td>
+            <td class="mono">${r.records_new}</td>
+            <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${r.processed_sats || "—"}</td>
+          </tr>`
+        )
+        .join("");
+    }
+
+    async function selectSatellite(satId) {
+      state.activeSat = satId;
+      document.getElementById("inp-sat").value = satId;
+      document.querySelectorAll("#sat-tbody tr").forEach((tr) => {
+        tr.classList.toggle("selected", tr.dataset.sat === satId);
+      });
+      await Promise.all([loadClockSeries(), loadStabilityHistory(satId)]);
+    }
+
+    async function loadClockSeries() {
+      if (!state.activeSat) return;
+      hideAlert();
+      const satId = state.activeSat;
+      const product = document.getElementById("inp-product").value;
+      const from = document.getElementById("inp-from").value;
+      const to = document.getElementById("inp-to").value;
+
+      document.getElementById("chart-title").textContent = `Смещение часов ${satId} (${product})`;
+      try {
+        const rows = await GNSS.sbSelect("sat_clock", {
+          select: "epoch,clock_bias",
+          sat_id: `eq.${satId}`,
+          product_type: `eq.${product}`,
+          and: `(epoch.gte.${from}T00:00:00,epoch.lte.${to}T23:59:59)`,
+          order: "epoch.asc",
+          limit: "5000",
+        });
+        state.rawClockPoints = rows;
+        recomputeAndDrawClock();
+      } catch (err) {
+        showAlert(err.message, true);
+      }
+    }
+
+    function recomputeAndDrawClock() {
+      const thr = parseFloat(document.getElementById("inp-threshold").value) || 3.0;
+      const win = parseInt(document.getElementById("inp-window").value, 10) || 15;
+      const analyzed = GNSS.detectOutliersJS(state.rawClockPoints, thr, win);
+      const outliers = analyzed.filter((p) => p.is_outlier);
+
+      document.getElementById("series-meta").textContent =
+        `Точек: ${analyzed.length} · MAD-аномалий (порог ${thr}, окно ${win}): ${outliers.length}`;
+
+      const labels = analyzed.map((p) => GNSS.fmtIso(p.epoch));
+      const values = analyzed.map((p) => p.clock_bias);
+      const outlierVals = analyzed.map((p) => (p.is_outlier ? p.clock_bias : null));
+
+      if (state.clockChart) state.clockChart.destroy();
+      const ctx = document.getElementById("clock-chart").getContext("2d");
+      state.clockChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "clock_bias (нс)",
+              data: values,
+              borderColor: "#38bdf8",
+              borderWidth: 1.5,
+              pointRadius: 0,
+              tension: 0,
+            },
+            {
+              label: "MAD-выбросы",
+              data: outlierVals,
+              borderColor: "#ef4444",
+              backgroundColor: "#ef4444",
+              pointRadius: 4,
+              showLine: false,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            x: { ticks: { color: "#8fa1c2", maxTicksLimit: 10 }, grid: { color: "#1d2942" } },
+            y: { ticks: { color: "#8fa1c2" }, grid: { color: "#1d2942" } },
+          },
+          plugins: {
+            legend: { labels: { color: "#e6edf7" } },
+            zoom: {
+              pan: { enabled: true, mode: "x" },
+              zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: "x" },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadStabilityHistory(satId) {
+      document.getElementById("stability-title").textContent =
+        `Динамика стабильности СЧВ ${satId} по дням (HDEV / ADEV, τ = 1800 с)`;
+      try {
+        const rows = await GNSS.sbSelect("satellite_daily_features", {
+          select: "date,hdev_1800,adev_1800,hlt_unhealthy_minutes",
+          sat_id: `eq.${satId}`,
+          order: "date.asc",
+          limit: "365",
+        });
+
+        if (state.stabilityChart) state.stabilityChart.destroy();
+        const ctx = document.getElementById("stability-chart").getContext("2d");
+        state.stabilityChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: rows.map((r) => r.date),
+            datasets: [
+              {
+                label: "HDEV (1800 с)",
+                data: rows.map((r) => r.hdev_1800),
+                borderColor: "#22c55e",
+                backgroundColor: "rgba(34,197,94,0.15)",
+                borderWidth: 2,
+                pointRadius: 3,
+              },
+              {
+                label: "ADEV (1800 с)",
+                data: rows.map((r) => r.adev_1800),
+                borderColor: "#f59e0b",
+                borderWidth: 1.5,
+                borderDash: [4, 4],
+                pointRadius: 2,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: { ticks: { color: "#8fa1c2" }, grid: { color: "#1d2942" } },
+              y: {
+                type: "logarithmic",
+                ticks: { color: "#8fa1c2", callback: (v) => Number(v).toExponential(1) },
+                grid: { color: "#1d2942" },
+              },
+            },
+            plugins: { legend: { labels: { color: "#e6edf7" } } },
+          },
+        });
+      } catch (err) {
+        showAlert(err.message, true);
+      }
+    }
+
+    // Инициализация UI
+    document.getElementById("inp-from").value = GNSS.isoDateOffset(7);
+    document.getElementById("inp-to").value = GNSS.isoDateOffset(0);
+
+    document.getElementById("btn-load").addEventListener("click", loadClockSeries);
+    document.getElementById("inp-sat").addEventListener("change", (e) => selectSatellite(e.target.value));
+    document.getElementById("inp-threshold").addEventListener("input", recomputeAndDrawClock);
+    document.getElementById("inp-window").addEventListener("input", recomputeAndDrawClock);
+    document.getElementById("btn-reset-zoom").addEventListener("click", () => {
+      if (state.clockChart) state.clockChart.resetZoom();
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        document.getElementById("tab-overview").classList.toggle("hidden", tab !== "overview");
+        document.getElementById("tab-etl").classList.toggle("hidden", tab !== "etl");
+      });
+    });
+
+    loadOverview();
+  </script>
+</body>
+</html>

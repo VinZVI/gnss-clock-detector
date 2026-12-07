@@ -1,0 +1,44 @@
+name: ETL Sync (GLONASS-IAC FTP → Supabase)
+
+on:
+  schedule:
+    - cron: '15 */6 * * *'  # каждые 6 часов (UTC) — держит Supabase активным
+  workflow_dispatch:
+    inputs:
+      days_back:
+        description: 'Глубина загрузки в днях (напр. 3 для регулярного, 14–30 для архива)'
+        required: false
+        default: '3'
+        type: string
+
+concurrency:
+  group: gnss-etl-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync GLONASS Clocks & Daily Features
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install package
+        run: uv sync --no-dev
+
+      - name: Run ETL sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GNSS_ONLY_GLONASS: '1'
+          GNSS_ETL_RETAIN_DAYS: '60'
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Secret DATABASE_URL is not configured in GitHub repository settings."
+            exit 1
+          fi
+          DAYS="${{ inputs.days_back || '3' }}"
+          uv run gnss-clock sync --days "$DAYS"

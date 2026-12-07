@@ -1,57 +1,51 @@
-# ⚡ Руководство по настройке Supabase PostgreSQL для `gnss-clock-detector`
+# Настройка Supabase + GitHub Pages для GNSS Clock Anomaly Detector 2.0
 
-**Supabase** предоставляет бесплатную облачную базу данных PostgreSQL (500 МБ бесплатно), к которой одновременно подключаются:
-1. **Ноутбук (ETL-воркер):** записывает сырые данные и результаты расчета рисков БСЧ.
-2. **Render.com (Облачный Web-сервер):** считывает данные для визуализации на дашборде и работы Telegram-бота.
-
----
-
-## 🚀 Пошаговая настройка Supabase (занимает 3 минуты)
-
-### Шаг 1: Создание проекта
-1. Зарегистрируйтесь на **[supabase.com](https://supabase.com)** (через GitHub или Email).
-2. Нажмите **New Project**.
-3. Укажите параметры:
-   * **Name:** `gnss-clock-detector`
-   * **Database Password:** *Сгенерируйте и обязательно сохраните надежный пароль!*
-   * **Region:** Frankfurt (eu-central-1) — ближайший к Render.com регион.
-4. Нажмите **Create New Project**. Подготовка занимает около 1 минуты.
+Полностью автономная бесплатная схема (0 ₽, 24/7):
+1. **GitHub Actions** каждые 6 часов качает FTP ГЛОНАСС-ИАЦ и пишет в **Supabase** (не давая бесплатной БД уснуть).
+2. **GitHub Pages** публикует `web/` и читает данные напрямую из Supabase PostgREST (только `SELECT` через RLS).
+3. С локального ПК вы в любой момент подключаетесь по `DATABASE_URL` и запускаете `scripts/check_scv_health.py`.
 
 ---
 
-### Шаг 2: Получение строки подключения (Connection String)
-1. В левом меню перейдите в **Project Settings** → **Database**.
-2. В разделе **Connection string** выберите вкладку **URI**.
-3. Скопируйте строку формата:
-   ```env
-   postgresql://postgres:[YOUR-PASSWORD]@db.[YOUR-PROJECT-REF].supabase.co:5432/postgres
-   ```
-4. Замените `[YOUR-PASSWORD]` на ваш реальный пароль от БД.
+## Шаг 1. Подготовка Supabase
 
-> 💡 *Совет:* Если у вас возникает ошибка SSL при подключении с Windows, добавьте в конец URI параметр: `?sslmode=require`
+1. Восстановите существующий или создайте новый проект на [supabase.com](https://supabase.com) (Free plan, 500 МБ, регион EU).
+2. Откройте **SQL Editor** → вставьте содержимое [sql/supabase_rls.sql](sql/supabase_rls.sql) → нажмите **Run**.
+   - Это создаст 5 таблиц, индексы и включит **Row Level Security** (`SELECT` для `anon`, запись только для `postgres`).
+3. Скопируйте три значения:
+   - **Project Settings → Database → Connection string (Session/Transaction Pooler URI)** → `DATABASE_URL`
+   - **Project Settings → API → Project URL** → `SUPABASE_URL`
+   - **Project Settings → API → anon public key** → `SUPABASE_ANON_KEY`
 
 ---
 
-### Шаг 3: Настройка переменных окружения
+## Шаг 2. Настройка GitHub (один раз)
 
-#### 1. На ноутбуке в файле `C:\PhD\gnss-clock-detector\.env`:
+1. В репозитории откройте **Settings → Secrets and variables → Actions → Secrets** и добавьте:
+   - `DATABASE_URL` — полный Postgres Pooler URI (с паролем).
+   - `SUPABASE_URL` — `https://<project-ref>.supabase.co`.
+   - `SUPABASE_ANON_KEY` — публичный `anon` ключ.
+2. Откройте **Settings → Pages → Build and deployment → Source** и выберите **GitHub Actions**.
+3. Перейдите в **Actions**:
+   - Запустите вручную **ETL Sync (GLONASS-IAC FTP → Supabase)** (можно указать `days_back=7` для первого наполнения).
+   - Запустите **Deploy Dashboard to GitHub Pages** — через 30 секунд сайт откроется по адресу `https://<user>.github.io/gnss-clock-detector/`.
+
+---
+
+## Шаг 3. Локальный запуск на ПК (для еженедельной проверки СЧВ)
+
+Заполните `.env` (по шаблону [.env.example](.env.example)):
 ```env
-DATABASE_URL=postgresql://postgres:ВАШ_ПАРОЛЬ@db.XXXXXX.supabase.co:5432/postgres
-TELEGRAM_BOT_TOKEN=123456789:ABCdefGHIjklMNOpqrsTUVwxyZ
-TELEGRAM_CHAT_ID=-100123456789
+DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_ANON_KEY=<anon_key>
 ```
 
-#### 2. На Render.com в настройках Web Service:
-Перейдите в **Render Dashboard** → **Environment Variables** и добавьте:
-* `DATABASE_URL` = `postgresql://postgres:ВАШ_ПАРОЛЬ@db.XXXXXX.supabase.co:5432/postgres`
-* `TELEGRAM_BOT_TOKEN` = `ВАШ_ТОКЕН_БОТА`
-* `TELEGRAM_CHAT_ID` = `ВАШ_CHAT_ID`
+Команды на локальной машине:
+```powershell
+# Еженедельная диагностика СЧВ + выгрузка CSV-датасета для ML
+uv run python scripts/check_scv_health.py --days 14 --export-csv scv_dataset.csv
 
----
-
-## 🛠️ Миграция структуры БД
-После установки `DATABASE_URL` запустите автоматическое создание всех таблиц:
-```bash
-uv run python migrate_database.py
+# Локальный предпросмотр дашборда web/
+uv run gnss-clock serve-web
 ```
-Все необходимые таблицы (`satellite_risk_score`, `sat_clock`, `satellite_meta`, `etl_log`) создадутся в Supabase автоматически!

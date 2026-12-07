@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Карточка КА ГЛОНАСС — GNSS Clock Detector 2.0</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="config.js"></script>
+  <script src="supabase.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <a href="index.html">← Назад к группировке</a>
+        <h1 id="page-title" style="margin-top:6px">🛰️ Карточка КА</h1>
+      </div>
+    </header>
+
+    <div id="alert-box" class="banner error hidden"></div>
+
+    <div class="grid-cards" id="passport-cards"></div>
+
+    <div class="card">
+      <h2>Тренд стабильности СЧВ по дням (HDEV 1800/3600 с и ADEV 1800 с)</h2>
+      <div class="chart-wrap tall">
+        <canvas id="trend-chart"></canvas>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Официальная история статусов здоровья (.hlt)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Начало (UTC)</th>
+              <th>Конец (UTC)</th>
+              <th>Статус</th>
+            </tr>
+          </thead>
+          <tbody id="hlt-tbody">
+            <tr><td colspan="3">Загрузка...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Суточные метрологические признаки СЧВ (последние 60 дней)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Продукт</th>
+              <th>HDEV(1800)</th>
+              <th>HDEV(3600)</th>
+              <th>ADEV(1800)</th>
+              <th>Дрейф a₁</th>
+              <th>Дрейф a₂</th>
+              <th>RMS (нс)</th>
+              <th>Макс скачок</th>
+              <th>MAD / Скрыт.</th>
+              <th>HLT (мин ≠0)</th>
+            </tr>
+          </thead>
+          <tbody id="feat-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const satId = (params.get("sat") || "R01").toUpperCase();
+    document.getElementById("page-title").textContent = `🛰️ Карточка КА ${satId}`;
+
+    async function loadSatellite() {
+      if (!GNSS.isConfigured()) {
+        const box = document.getElementById("alert-box");
+        box.textContent = "Supabase не настроен в web/config.js.";
+        box.classList.remove("hidden");
+        return;
+      }
+
+      try {
+        const [metaArr, hltRows, featRows] = await Promise.all([
+          GNSS.sbSelect("satellite_meta", { select: "*", sat_id: `eq.${satId}`, limit: "1" }),
+          GNSS.sbSelect("satellite_status_history", {
+            select: "*",
+            sat_id: `eq.${satId}`,
+            order: "start_epoch.desc",
+            limit: "200",
+          }),
+          GNSS.sbSelect("satellite_daily_features", {
+            select: "*",
+            sat_id: `eq.${satId}`,
+            order: "date.desc",
+            limit: "365",
+          }),
+        ]);
+
+        const meta = metaArr[0] || { sat_id: satId };
+        renderPassport(meta);
+        renderTrendChart([...featRows].reverse());
+        renderHltTable(hltRows);
+        renderFeatTable(featRows.slice(0, 60));
+      } catch (err) {
+        const box = document.getElementById("alert-box");
+        box.textContent = err.message;
+        box.classList.remove("hidden");
+      }
+    }
+
+    function renderPassport(m) {
+      const ageDays = m.launch_date
+        ? Math.floor((Date.now() - new Date(m.launch_date).getTime()) / 86400_000)
+        : null;
+      const items = [
+        ["Системный номер", m.sat_id],
+        ["Номер КА (НКУ)", m.sat_num || "—"],
+        ["Модификация", m.sat_type || "—"],
+        ["Плоскость / Слот", m.plane && m.slot ? `${m.plane} / ${m.slot}` : "—"],
+        ["Дата запуска", m.launch_date || "—"],
+        ["Возраст на орбите", ageDays !== null ? `${ageDays} дн. (${(ageDays / 365.25).toFixed(1)} л.)` : "—"],
+      ];
+      document.getElementById("passport-cards").innerHTML = items
+        .map(
+          ([label, val]) => `
+          <div class="stat-card">
+            <div class="stat-label">${label}</div>
+            <div class="stat-value" style="font-size:1.1rem">${val}</div>
+          </div>`
+        )
+        .join("");
+    }
+
+    function renderTrendChart(rows) {
+      const ctx = document.getElementById("trend-chart").getContext("2d");
+      new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: rows.map((r) => r.date),
+          datasets: [
+            {
+              label: "HDEV (1800 с)",
+              data: rows.map((r) => r.hdev_1800),
+              borderColor: "#22c55e",
+              borderWidth: 2,
+              pointRadius: 3,
+            },
+            {
+              label: "HDEV (3600 с)",
+              data: rows.map((r) => r.hdev_3600),
+              borderColor: "#38bdf8",
+              borderWidth: 1.5,
+              pointRadius: 2,
+            },
+            {
+              label: "ADEV (1800 с)",
+              data: rows.map((r) => r.adev_1800),
+              borderColor: "#f59e0b",
+              borderDash: [4, 4],
+              borderWidth: 1.5,
+              pointRadius: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: { ticks: { color: "#8fa1c2" }, grid: { color: "#1d2942" } },
+            y: {
+              type: "logarithmic",
+              ticks: { color: "#8fa1c2", callback: (v) => Number(v).toExponential(1) },
+              grid: { color: "#1d2942" },
+            },
+          },
+          plugins: { legend: { labels: { color: "#e6edf7" } } },
+        },
+      });
+    }
+
+    function renderHltTable(rows) {
+      const tbody = document.getElementById("hlt-tbody");
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="3">Записей .hlt пока нет.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows
+        .map(
+          (r) => `
+          <tr>
+            <td class="mono">${GNSS.fmtIso(r.start_epoch)}</td>
+            <td class="mono">${GNSS.fmtIso(r.end_epoch)}</td>
+            <td>${GNSS.hltBadge(r.status_code)}</td>
+          </tr>`
+        )
+        .join("");
+    }
+
+    function renderFeatTable(rows) {
+      const tbody = document.getElementById("feat-tbody");
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="11">Признаки ещё не рассчитаны.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows
+        .map(
+          (r) => `
+          <tr>
+            <td class="mono">${r.date}</td>
+            <td class="mono">${r.product_type}</td>
+            <td class="mono">${GNSS.fmtSci(r.hdev_1800)}</td>
+            <td class="mono">${GNSS.fmtSci(r.hdev_3600)}</td>
+            <td class="mono">${GNSS.fmtSci(r.adev_1800)}</td>
+            <td class="mono">${GNSS.fmtSci(r.drift_linear)}</td>
+            <td class="mono">${GNSS.fmtSci(r.drift_quad)}</td>
+            <td class="mono">${GNSS.fmtNum(r.noise_rms, 3)}</td>
+            <td class="mono">${GNSS.fmtNum(r.max_jump, 2)}</td>
+            <td class="mono">${r.mad_anomalies} / ${r.hidden_anomalies}</td>
+            <td>${r.hlt_unhealthy_minutes > 0 ? `<span class="badge danger">${r.hlt_unhealthy_minutes}</span>` : '<span class="badge ok">0</span>'}</td>
+          </tr>`
+        )
+        .join("");
+    }
+
+    loadSatellite();
+  </script>
+</body>
+</html>

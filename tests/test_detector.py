@@ -1,16 +1,14 @@
-"""Тесты MAD-детектора."""
-
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+"""Тесты MAD-детектора (detector.py)."""
 
 from datetime import datetime, timedelta
+
 from gnss_clock.detector import detect_outliers
 
 
-def _make_ts(biases):
+def _make_ts(biases: list[float]) -> list[dict]:
     base = datetime(2026, 3, 20, 0, 0, 0)
     return [
-        {"epoch": base + timedelta(minutes=5*i), "clock_bias": b}
+        {"epoch": base + timedelta(minutes=5 * i), "clock_bias": b}
         for i, b in enumerate(biases)
     ]
 
@@ -22,8 +20,7 @@ def test_no_outliers():
 
 
 def test_clear_outlier():
-    biases = [100.0] * 10 + [5000.0]   # явный выброс
-    ts = _make_ts(biases)
+    ts = _make_ts([100.0] * 10 + [5000.0])
     results = detect_outliers(ts)
     assert results[-1].is_outlier
 
@@ -35,7 +32,7 @@ def test_delta_clock_first_is_none():
 
 
 def test_short_series():
-    ts = _make_ts([100.0, 101.0])   # < 3 точки
+    ts = _make_ts([100.0, 101.0])
     results = detect_outliers(ts)
     assert not any(r.is_outlier for r in results)
     assert len(results) == 2

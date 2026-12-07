@@ -1,56 +1,45 @@
-# Архитектура gnss-clock-detector
+# Архитектура gnss-clock-detector 2.0
 
 ## Слоистая модель зависимостей
 
-```
-[1] config.py       — os.environ + Path (нет импортов из проекта)
-[2] models.py       — SQLAlchemy-модели (зависит от [1])
-[3] utils.py        — decompress(), общие утилиты (зависит от [1])
-[3] gps_time.py     — чистые функции времени (зависит от [1])
-[3] parsers.py      — SP3 и RINEX CLK парсеры (зависит от [1])
-[4] detector.py     — MAD со скользящим окном (зависит от [1-3])
-[4] analytics.py    — метрики стабильности (зависит от [1-3])
-[4] features.py     — скользящие ADEV, MAD, ML-оценка сбоев (зависит от [1-3])
-[5] ftp_client.py   — FTP-транспорт GLONASS-IAC (зависит от [1-4])
-[5] nasa_client.py  — HTTPS-транспорт NASA CDDIS (зависит от [1-4])
-[5] notifications.py — Telegram-алерты и команды бота (зависит от [1-4])
-[6] etl.py          — оркестрация pipeline (зависит от [1-5])
-[7] app.py          — Flask REST API (зависит от [1-6])
+```text
+[1] config.py         — os.environ + Path (нет импортов из проекта)
+[2] db.py             — SQLAlchemy 2.0 ORM (5 таблиц, без Flask; зависит от [1])
+[3] utils.py          — decompress() для .Z/.gz (зависит от [1])
+[3] gps_time.py       — чистые функции времени FTP и GPS-недели (зависит от [1])
+[3] parsers.py        — SP3-c и RINEX CLK парсеры (фильтр R*; зависит от [1])
+[3] status_parsers.py — парсеры .glo и .hlt ГЛОНАСС-ИАЦ (зависит от [1])
+[4] detector.py       — скользящий MAD-детектор (зависит от [1-3])
+[4] analytics.py      — метрология СЧВ: ADEV, HDEV (в сек), дрейф, скачки (зависит от [1-4])
+[5] ftp_client.py     — FTP-транспорт GLONASS-IAC (зависит от [1-4])
+[6] etl.py            — оркестрация ETL + расчёт daily features + purge (зависит от [1-5])
+[6] cli.py            — единая CLI точка входа gnss-clock (зависит от [1-6])
 ```
 
 ## Правила (механически проверяются в CI)
 
-1. Модуль слоя N может импортировать только из слоёв ≤ N
-2. `import flask` — только в `app.py`
-3. Сетевые запросы (ftplib, requests) — только в `ftp_client.py` и `nasa_client.py`
-4. Прямые SQL/ORM запросы — только в `etl.py` и `app.py`
-5. numpy — только в `detector.py` и `analytics.py`
+1. Модуль слоя `N` может импортировать только из слоёв `≤ N`.
+2. `import flask` запрещён во всём проекте (версия 2.0 — Zero-Server).
+3. Сетевой FTP-транспорт (`ftplib`) — только в `ftp_client.py`.
+4. Прямые SQL/ORM запросы — только в `db.py`, `etl.py` и исследовательских скриптах `scripts/`.
+5. Расчёты стабильности (`allantools`, `numpy`) — только в `detector.py` и `analytics.py`.
 
-## Поток данных
+## Поток данных (Zero-Server, 0 ₽)
 
-```
-GLONASS-IAC FTP          NASA CDDIS HTTPS
-      ↓                        ↓
-  ftp_client.py          nasa_client.py
-      ↓                        ↓
-      ├────────────────────────┤
-      ↓                        ↓
-  parsers.py            status_parsers.py
- (bytes → dict)         (.glo, .hlt → dict)
-      ↓                        ↓
-      └───────────┬────────────┘
-                  ↓
-               etl.py            (запись в SatClock, SatelliteMeta, EtlLog)
-                  ↓
-             detector.py         (MAD → SatClockAnomaly)
-                  ↓
-               app.py            (REST API)
-                  ↓
-          index / satellite.html  (Chart.js dashboard)
+```text
+GLONASS-IAC FTP (ftp.glonass-iac.ru)
+       │  .glo, .hlt, .clk/.sp3 (только R*)
+       ▼
+GitHub Actions (cron каждые 6ч: `gnss-clock sync`)
+       │  parsers → detector → analytics (ADEV/HDEV в сек)
+       ▼
+Supabase PostgreSQL (5 таблиц + RLS SELECT only)
+  ├──► GitHub Pages (`web/`) — прямое чтение через PostgREST + JS MAD
+  └──► Локальный ПК (`scripts/check_scv_health.py`) — еженедельный ML-анализ СЧВ
 ```
 
 ## Проверка зависимостей
 
 ```bash
-python scripts/check_deps.py
+uv run python scripts/check_deps.py
 ```

@@ -1,33 +1,25 @@
 [project]
 name = "gnss-clock"
-version = "0.3.0"
-description = "GNSS satellite clock anomaly detector — GLONASS-IAC FTP + NASA CDDIS → SQLite → Flask API"
+version = "2.0.0"
+description = "GLONASS onboard clock anomaly detector & stability monitor — GLONASS-IAC FTP → Supabase → GitHub Pages"
 requires-python = ">=3.12"
 dependencies = [
-    "flask>=3.1",
-    "flask-sqlalchemy>=3.1",
     "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9",
     "numpy>=2.0",
-    "requests>=2.32",
+    "allantools>=2024.1",
     "python-dotenv>=1.0",
     "unlzw3>=0.2.1",
-    "werkzeug>=3.1",
-    "gunicorn>=23.0",
-    "psycopg2-binary>=2.9", # PostgreSQL driver (optional, для production)
-    "allantools>=2024.1",
-    "pandas>=2.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
-    "pytest-flask>=1.3",
-    "responses>=0.25",         # mock HTTP для тестов NASA-клиента
     "ruff>=0.4",
 ]
 
 [project.scripts]
-gnss-etl = "gnss_clock.etl:main"
+gnss-clock = "gnss_clock.cli:main"
 
 [build-system]
 requires = ["hatchling"]

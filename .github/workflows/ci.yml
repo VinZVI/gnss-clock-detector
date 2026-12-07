@@ -2,30 +2,31 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   pull_request:
-    branches: [main]
+    branches: [main, v2]
 
 jobs:
   harness:
-    name: Harness Checks
+    name: Harness & Quality Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v3
-        with:
-          version: "latest"
+        uses: astral-sh/setup-uv@v4
 
       - name: Install dependencies
-        run: uv pip install -e ".[dev]"
+        run: uv sync --extra dev
 
       - name: Структурные тесты репозитория
-        run: python scripts/structural_tests.py
+        run: uv run python scripts/structural_tests.py
 
       - name: Архитектурные зависимости (слои)
-        run: python scripts/check_deps.py
+        run: uv run python scripts/check_deps.py
+
+      - name: Ruff lint
+        run: uv run ruff check src/ tests/ scripts/
 
       - name: Pytest
         run: uv run pytest tests/ -v --tb=short

@@ -1,28 +1,16 @@
-# API Справочник
+# REST API Справочник (Supabase PostgREST, v2.0)
 
-## Публичные эндпоинты
+В версии **2.0** отдельный Flask-сервер удалён. Публичный фронтенд на **GitHub Pages** (`web/`) обращается напрямую к встроенному REST API Supabase (`/rest/v1/<table>`) с публичным `SUPABASE_ANON_KEY`.
 
-### Дашборд и Статика
-- `GET /` — Главная страница (Дашборд).
-- `GET /satellite/<sat_id>` — Страница детальной аналитики конкретного спутника.
-- `GET /admin/etl` — Панель управления ETL (SPA-вид).
-- `GET /static/<path:filename>` — Статические файлы (JS, CSS, изображения).
+Безопасность обеспечивается политиками **Row Level Security (RLS)** из [supabase_rls.sql](../sql/supabase_rls.sql): для роли `anon` разрешён исключительно `SELECT`.
 
-### Данные и Аналитика
-- `GET /api/satellites` — Список всех спутников, имеющихся в БД, с количеством записей.
-- `GET /api/satellites/<sat_id>/meta` — Метаданные спутника (тип, дата запуска, номер слота).
-- `GET /api/satellites/<sat_id>/history` — История статусов (события из HLT-файлов).
-- `GET /api/satellites/<sat_id>/cache` — Кэшированные результаты ежедневной аналитики.
-- `GET /api/data/<sat_id>` — Основной эндпоинт для получения временного ряда.
-  - **Query параметры:**
-    - `type`: `final`, `rapid` (default), `ultra`.
-    - `from`, `to`: даты в формате `YYYY-MM-DD`.
-    - `threshold`: порог MAD (default 3.0).
-    - `window_size`: размер окна MAD (default 15).
+## Основные таблицы и запросы
 
-## Администрирование (ETL)
+Базовый URL: `<SUPABASE_URL>/rest/v1`  
+Заголовки: `apikey: <SUPABASE_ANON_KEY>`, `Authorization: Bearer <SUPABASE_ANON_KEY>`
 
-- `GET /api/etl/status` — История последних 20 запусков ETL с результатами.
-- `POST /api/admin/etl` — Запуск процесса загрузки данных в фоновом потоке.
-  - **Body (JSON):** `{"source": "ftp" | "nasa"}`.
-- `GET /api/admin/etl/status` — Текущий статус запущенного фонового процесса (running, completed, failed).
+- `GET /satellite_meta?select=*&order=sat_id.asc` — список всех КА ГЛОНАСС и их паспорта.
+- `GET /satellite_daily_features?select=*&sat_id=eq.R11&order=date.asc` — вся накопленная история суточных признаков СЧВ (ADEV, HDEV, дрейф, аномалии, минуты `HLT != 0`).
+- `GET /sat_clock?select=epoch,clock_bias&sat_id=eq.R11&product_type=eq.rapid&and=(epoch.gte.2026-12-01T00:00:00,epoch.lte.2026-12-07T23:59:59)&order=epoch.asc` — сырой 5-минутный временной ряд часов за произвольный период (скользящий MAD пересчитывается в браузере в `web/supabase.js`).
+- `GET /satellite_status_history?select=*&sat_id=eq.R11&order=start_epoch.desc` — официальная история статусов `.hlt`.
+- `GET /etl_log?select=*&order=started_at.desc&limit=30` — последние 30 прогонов ETL.

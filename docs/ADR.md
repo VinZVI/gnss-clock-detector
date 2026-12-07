@@ -139,4 +139,22 @@
 
 **Последствия:** Автоматическое предиктивное выявление деградации БСЧ с отправкой оповещений в Telegram.
 
+---
+
+## ADR-014: Переход на v2.0 — Zero-Server (GitHub Actions + Supabase + GitHub Pages), GLONASS-only, суточные признаки СЧВ (ADEV/HDEV)
+**Статус:** Принято | 2026-12
+
+**Контекст:** Связка из локального Docker-ноутбука, Render Free (cold start + блок FTP), Supabase Free (пауза после 7 дней неактивности), NASA CDDIS и Telegram-бота создавала избыточную сложность обслуживания. При этом тест подтвердил полную доступность `ftp.glonass-iac.ru` с раннеров GitHub Actions (9 сек), а в `features.py` был выявлен критический баг масштаба фазы (нс вместо секунд в `allantools`).
+
+**Решение:**
+- Полностью удалить Flask, Gunicorn, Render, Docker, `pandas`, NASA CDDIS (`nasa_client.py`), Telegram (`notifications.py`) и старый `features.py`.
+- Оставить 6 лёгких runtime-зависимостей (`sqlalchemy`, `psycopg2-binary`, `numpy`, `allantools`, `python-dotenv`, `unlzw3`) и единый CLI `gnss-clock`.
+- Сфокусироваться на группировке ГЛОНАСС (`R*`) для экономии 500 МБ Supabase и научной чистоты данных СЧВ.
+- Перенести ETL на GitHub Actions (`.github/workflows/etl_sync.yml`, каждые 6 часов) — это полностью исключает необходимость в локальном воркере и держит Supabase активным.
+- Перевести публичный дашборд на GitHub Pages (`web/`) с прямым чтением из Supabase PostgREST (RLS `SELECT only`) и клиентским расчётом скользящего MAD на JS.
+- Ввести вечную таблицу `satellite_daily_features` (Overlapping ADEV & HDEV строго в секундах `* 1e-9` на τ = 300/900/1800/3600 с, линейный/квадратичный дрейф, RMS, скачки, скрытые аномалии, `hlt_unhealthy_minutes`) + локальный скрипт `scripts/check_scv_health.py` для еженедельной диагностики и экспорта ML-датасета.
+
+**Последствия:** Нулевая стоимость (0 ₽), автономность 24/7 без локального ПК и без засыпания, корректная метрологическая база для обучения ML-моделей прогноза сбоев СЧВ.
+
+
 

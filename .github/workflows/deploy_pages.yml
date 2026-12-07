@@ -1,0 +1,59 @@
+name: Deploy Dashboard to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy_pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build & Deploy GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate web/config.js from GitHub Secrets/Variables
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib
+          cfg = {
+              "supabaseUrl": os.environ.get("SUPABASE_URL", "").strip(),
+              "supabaseAnonKey": os.environ.get("SUPABASE_ANON_KEY", "").strip(),
+          }
+          pathlib.Path("web/config.js").write_text(
+              "window.GNSS_CONFIG = " + json.dumps(cfg, indent=2) + ";\n",
+              encoding="utf-8",
+          )
+          print("Generated web/config.js (configured=" + str(bool(cfg["supabaseUrl"] and cfg["supabaseAnonKey"])) + ")")
+          EOF
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
